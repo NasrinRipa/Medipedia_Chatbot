@@ -1,45 +1,76 @@
-import gradio as gr
-from transformers import AutoTokenizer, AutoModelForCausalLM
+# app.py
+import os
 import torch
+import pickle
+import requests
+import gradio as gr
+from transformers import pipeline
 
-# Load model and tokenizer from local repo folder
-model_path = "./llama2_hf"
+# -----------------------------
+# 1️⃣ Download model from Google Drive
+# -----------------------------
+def download_file_from_google_drive(url, dest_path):
+    file_id = url.split('/d/')[1].split('/')[0]
+    download_url = f'https://drive.google.com/uc?export=download&id={file_id}'
+    r = requests.get(download_url, allow_redirects=True)
+    with open(dest_path, 'wb') as f:
+        f.write(r.content)
 
-tokenizer = AutoTokenizer.from_pretrained(model_path)
-model = AutoModelForCausalLM.from_pretrained(
-    model_path,
+# Download the model if not already present
+if not os.path.exists("llama2_model.pkl"):
+    print("Downloading model from Google Drive...")
+    download_file_from_google_drive(
+        "https://drive.google.com/file/d/16_Ji3nTNpkTNP3wHcRE99x75TGVqtjAp/view?usp=sharing",
+        "llama2_model.pkl"
+    )
+
+# -----------------------------
+# 2️⃣ Load model and tokenizer
+# -----------------------------
+print("Loading model from pickle...")
+with open("llama2_model.pkl", "rb") as f:
+    model_data = pickle.load(f)
+
+model = model_data["model"]
+tokenizer = model_data["tokenizer"]
+print("Model loaded successfully!")
+
+# -----------------------------
+# 3️⃣ Create text-generation pipeline
+# -----------------------------
+generate_text = pipeline(
+    "text-generation",
+    model=model,
+    tokenizer=tokenizer,
     torch_dtype=torch.float16,
-    device_map="auto"
+    device_map="auto",
+    max_new_tokens=512,
+    temperature=0.3,
+    repetition_penalty=1.1
 )
 
-# Define inference function
-def generate_text(prompt, max_new_tokens=200, temperature=0.7, top_p=0.9):
-    inputs = tokenizer(prompt, return_tensors="pt").to(model.device)
+# -----------------------------
+# 4️⃣ Define chatbot function
+# -----------------------------
+def chat_with_bot(message, history):
+    history_text = " ".join([f"Human: {m[0]} Assistant: {m[1]}" for m in history])
+    input_text = f"{history_text} Human: {message}\nAssistant:"
+    output = generate_text(input_text, max_new_tokens=256)[0]["generated_text"]
+    answer = output.split("Assistant:")[-1].strip()
+    history.append((message, answer))
+    return history, history
 
-    with torch.no_grad():
-        outputs = model.generate(
-            **inputs,
-            max_new_tokens=max_new_tokens,
-            temperature=temperature,
-            top_p=top_p,
-            do_sample=True,
-            pad_token_id=tokenizer.eos_token_id
-        )
-    return tokenizer.decode(outputs[0], skip_special_tokens=True)
-
-# Gradio UI
-demo = gr.Interface(
-    fn=generate_text,
-    inputs=[
-        gr.Textbox(label="Enter your prompt", placeholder="Ask me anything..."),
-        gr.Slider(50, 500, value=200, step=10, label="Max New Tokens"),
-        gr.Slider(0.1, 1.5, value=0.7, step=0.1, label="Temperature"),
-        gr.Slider(0.1, 1.0, value=0.9, step=0.05, label="Top-p (nucleus sampling)")
-    ],
-    outputs=gr.Textbox(label="Generated Output"),
-    title="Llama2 Chatbot",
-    description="🚀 Running Llama2 locally in a Hugging Face Space."
+# -----------------------------
+# 5️⃣ Gradio interface
+# -----------------------------
+demo = gr.ChatInterface(
+    fn=chat_with_bot,
+    title="💊 Medical Assistant Chatbot (LLaMA-2)",
+    description="Ask about drugs, side effects, and dosages.",
 )
 
+# -----------------------------
+# 6️⃣ Launch the app
+# -----------------------------
 if __name__ == "__main__":
-    demo.launch()
+    demo.launch(server_name="0.0.0.0", server_port=int(os.environ.get("PORT", 7860)))
