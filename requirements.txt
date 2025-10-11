@@ -1,4 +1,6 @@
-transformers
 torch
+transformers
 gradio
+requests
 accelerate
+bitsandbytes
